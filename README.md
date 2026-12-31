@@ -33,6 +33,7 @@ python bitwarden_tool.py <mode> <files...> [options]
 | Mode | Files | Description |
 | :--- | :--- | :--- |
 | `dedup` | 1 file | Removes exact duplicates (or merges near-duplicates with `-s`) within a single file. |
+| `decrypt` | 1 file | Decrypts a password-protected JSON export and writes its original JSON payload. |
 | `merge` | 2+ files | Combines multiple exports without duplicates. |
 | `intersect` | 2+ files | Intersection: Outputs only entries present in **all** specified files. |
 | `difference` | 2+ files | Symmetric difference (XOR): Outputs entries present in an **odd number** of files (for 2 files: all differences). |
@@ -43,7 +44,7 @@ python bitwarden_tool.py <mode> <files...> [options]
 
 | Option | Short | Description |
 | :--- | :--- | :--- |
-| `--output <FILE>` | `-o` | Target filename (default: `bitwarden_output.csv` if all inputs are CSV, otherwise `bitwarden_output.json`). Automatically appends `_encrypted` when `-e` is used. |
+| `--output <FILE>` | `-o` | Target filename (in `decrypt` mode defaults to `<input-name>_decrypted.json`; otherwise `bitwarden_output.csv` if all inputs are CSV, or `bitwarden_output.json`). Automatically appends `_encrypted` when `-e` is used. |
 | `--output-format {json,csv}` | `-F` | Forces the output format (`json` or `csv`), overriding the file extension in `-o`. |
 | `--list` | `-l` | Displays only the preview or report in the terminal without writing a vault file. |
 | `--list-output [FILE]` | `-L` | Saves the preview or report as a structured Markdown file (default: `bitwarden_report.md`). |
@@ -111,6 +112,16 @@ Removes duplicates from a CSV file and automatically saves the result back as CS
 ```bash
 python bitwarden_tool.py dedup export.csv -s
 ```
+
+### 6. Decrypt an encrypted JSON export
+
+Decrypts the file to `<input-name>_decrypted.json`; `-o` can set a custom output filename and `-p` can provide the password:
+
+```bash
+python bitwarden_tool.py decrypt encrypted_export.json -o decrypted_export.json -p PASSWORD
+```
+
+In this mode, `-l` displays the entry report without writing the decrypted vault, `-L` also saves the report as Markdown, and `-d` shows the detailed report.
 
 ## Notes on CSV Exports & Security
 

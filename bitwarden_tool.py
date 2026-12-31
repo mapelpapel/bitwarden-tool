@@ -254,6 +254,33 @@ def encrypt_bitwarden_payload(inner_payload: dict, password: str) -> dict:
     }
 
 
+def decrypt_json_file(filepath: str, password_cache: list[str]) -> dict:
+    """Reads and decrypts a password-protected Bitwarden JSON file."""
+    if not os.path.isfile(filepath):
+        sys.exit(f"Error: The file '{filepath}' was not found.")
+
+    try:
+        with open(filepath, mode='r', encoding='utf-8-sig') as f:
+            data = json.load(f)
+    except json.JSONDecodeError as e:
+        sys.exit(f"Error: '{filepath}' is not a valid JSON file ({e}).")
+    except OSError as e:
+        sys.exit(f"Error: Could not read '{filepath}': {e}")
+
+    if not isinstance(data, dict) or data.get('encrypted') is not True:
+        sys.exit(f"Error: '{filepath}' is not an encrypted Bitwarden JSON export.")
+
+    return decrypt_bitwarden_payload(data, filepath, password_cache)
+
+
+def write_decrypted_json(data: dict, output_path: str) -> None:
+    try:
+        with open(output_path, mode='w', encoding='utf-8') as f:
+            json.dump(data, f, indent=2, ensure_ascii=False)
+    except OSError as e:
+        sys.exit(f"Error: Could not write decrypted JSON to '{output_path}': {e}")
+
+
 def resolve_output_filename(output_path: str, out_file_format: str, is_encrypted: bool) -> str:
     """Adjusts output extension (.json / .csv) and ensures '_encrypted' is in the name when encrypted."""
     directory, filename = os.path.split(output_path)
@@ -391,6 +418,11 @@ def load_json_vault(filepath: str, password_cache: list[str]):
     if was_encrypted:
         data = decrypt_bitwarden_payload(data, filepath, password_cache)
 
+    return normalize_json_vault_data(data, filepath, was_encrypted)
+
+
+def normalize_json_vault_data(data: dict, filepath: str, was_encrypted: bool):
+    """Normalizes a decrypted Bitwarden JSON payload for reports and vault processing."""
     if 'items' not in data:
         sys.exit(f"Error in '{filepath}': Missing 'items' array. Is this a valid Bitwarden JSON export?")
 
@@ -1731,11 +1763,12 @@ def resolve_output_encryption_password(password_cache: list[str], all_inputs_enc
 def main():
     parser = argparse.ArgumentParser(
         description="Bitwarden Unified JSON & CSV Backup, Decryption & Conversion Tool",
+        usage="%(prog)s <mode> <files...> [options]",
         formatter_class=argparse.RawTextHelpFormatter
     )
     parser.add_argument(
         "mode",
-        choices=["dedup", "merge", "intersect", "difference", "import-diff", "convert"],
+        choices=["dedup", "merge", "intersect", "difference", "import-diff", "convert", "decrypt"],
         help=(
             "Available modes:\n"
             "  dedup       : Remove duplicates from 1 file\n"
@@ -1743,7 +1776,8 @@ def main():
             "  intersect   : Intersection of 2 or more files\n"
             "  difference  : Symmetric difference across 2 or more files\n"
             "  import-diff : Extract new & smart-merged entries compared to the 1st file (base vault)\n"
-            "  convert     : Convert 1 file between 'personal'/'org' or 'json'/'csv' formats"
+            "  convert     : Convert 1 file between 'personal'/'org' or 'json'/'csv' formats\n"
+            "  decrypt     : Decrypt 1 password-protected JSON file"
         )
     )
     parser.add_argument(
@@ -1754,7 +1788,7 @@ def main():
     parser.add_argument(
         "-o", "--output",
         default=None,
-        help="Output vault filename (default: 'bitwarden_output.csv' if all inputs are CSV, otherwise 'bitwarden_output.json')"
+        help="Output vault filename (decrypt default: '<input-name>_decrypted.json'; otherwise 'bitwarden_output.csv' for CSV inputs or 'bitwarden_output.json')"
     )
     parser.add_argument(
         "-F", "--output-format",
@@ -1818,10 +1852,78 @@ def main():
         args.smart_merge = True
 
     # 1. Validate file count arguments
-    if args.mode in ["dedup", "convert"] and len(args.files) != 1:
+    if args.mode in ["dedup", "convert", "decrypt"] and len(args.files) != 1:
         sys.exit(f"Error: The '{args.mode}' mode requires exactly 1 file.")
     elif args.mode in ["merge", "intersect", "difference", "import-diff"] and len(args.files) < 2:
         sys.exit(f"Error: The '{args.mode}' mode requires at least 2 files.")
+
+    if args.mode == "decrypt":
+        if (
+            args.output_format == "csv" or args.encrypt or args.smart_merge
+            or args.resolve_conflicts or args.target_format
+        ):
+            parser.error("decrypt mode supports JSON output only; merge and target-format options are not applicable.")
+        input_stem = os.path.splitext(args.files[0])[0]
+        output_path = resolve_output_filename(
+            args.output or f"{input_stem}_decrypted.json",
+            "json",
+            False
+        )
+        if (
+            not args.list
+            and os.path.normcase(os.path.abspath(args.files[0])) == os.path.normcase(os.path.abspath(output_path))
+        ):
+            parser.error("the decrypted output path must not overwrite the encrypted input file.")
+        password_cache = [args.password] if args.password else []
+        decrypted_data = decrypt_json_file(args.files[0], password_cache)
+
+        if args.list or args.list_output or args.detailed_report:
+            normalized_items, vault_format, _, _, _ = normalize_json_vault_data(
+                decrypted_data,
+                args.files[0],
+                True
+            )
+            display_names = [os.path.basename(args.files[0])]
+            records = [(item, display_names, "", {}) for item in normalized_items]
+            print(build_summary_report(
+                records,
+                vault_format,
+                1,
+                detailed=args.detailed_report,
+                mode=args.mode,
+                input_files=display_names
+            ))
+
+            if args.list:
+                print(
+                    f"Preview only (--list): {len(records)} entries found "
+                    f"({vault_format} structure), no decrypted file written."
+                )
+
+            if args.list_output:
+                report_path = args.list_output
+                if not os.path.splitext(report_path)[1]:
+                    report_path += ".md"
+
+                md_report = build_markdown_report(
+                    records=records,
+                    target_format=vault_format,
+                    total_files=1,
+                    detailed=args.detailed_report,
+                    mode=args.mode,
+                    input_files=display_names
+                )
+                try:
+                    with open(report_path, mode='w', encoding='utf-8') as f:
+                        f.write(md_report)
+                    print(f"Markdown report saved to '{report_path}'.")
+                except OSError as e:
+                    sys.exit(f"Error: Could not write report to '{report_path}': {e}")
+
+        if not args.list:
+            write_decrypted_json(decrypted_data, output_path)
+            print(f"Done! Decrypted JSON saved to '{output_path}'.")
+        return
 
     password_cache = [args.password] if args.password else []
 
