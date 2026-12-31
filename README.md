@@ -2,6 +2,9 @@
 
 A cross-platform command-line tool (Windows, Linux, macOS) for cleaning, comparing, merging, converting, and auditing **Bitwarden exports** in both **JSON** (unencrypted & password-protected encrypted) and **CSV** formats.
 
+> **Note:** This tool was written almost entirely with AI assistance and has only been tested to a limited extent. Review the results carefully and keep backups of your vault exports.
+
+
 ## Features
 
 * **Format Interoperability:** Processes and combines any mix of Bitwarden **JSON** (unencrypted or `passwordProtected: true`) and **CSV** exports.
